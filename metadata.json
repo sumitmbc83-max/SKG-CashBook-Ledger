@@ -1,0 +1,6 @@
+{
+  "name": "CashBook Ledger",
+  "description": "Mobile-ready cash book and expenditure ledger with weekly, monthly, and yearly analytics, receipt uploads, PDF/Excel exports, and admin-managed team access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

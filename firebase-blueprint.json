@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marks a Firebase Auth UID as a workspace administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AdminAuthConfig": {
+      "title": "AdminAuthConfig",
+      "description": "PBKDF2-derived password key for the single administrator (never plaintext).",
+      "type": "object",
+      "properties": {
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["credentialKey", "updatedAt"]
+    },
+    "AdminCredential": {
+      "title": "AdminCredential",
+      "description": "Capability lookup doc keyed by PBKDF2 admin password hash.",
+      "type": "object",
+      "properties": {
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["credentialKey", "active", "createdAt", "updatedAt"]
+    },
+    "AdminLink": {
+      "title": "AdminLink",
+      "description": "Verified link between an authenticated session UID and active admin credential.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "linkedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "credentialKey", "linkedAt"]
+    },
+    "WorkspaceBootstrap": {
+      "title": "WorkspaceBootstrap",
+      "description": "One-time lock document written when the admin password is first claimed.",
+      "type": "object",
+      "properties": {
+        "claimed": { "type": "boolean" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimed", "claimedAt"]
+    },
+    "WorkspaceConfig": {
+      "title": "WorkspaceConfig",
+      "description": "Global cash book workspace settings, opening balance, expense heads, and budgets.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "openingBalance": { "type": "number" },
+        "monthlyBudget": { "type": "number" },
+        "categoryBudgets": { "type": "object" },
+        "expenseHeads": { "type": "array" },
+        "adminEmail": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "currency", "openingBalance", "monthlyBudget", "categoryBudgets", "expenseHeads", "adminEmail", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Non-PII team member profile and permissions managed by the admin.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["staff", "viewer"] },
+        "active": { "type": "boolean" },
+        "canAddExpense": { "type": "boolean" },
+        "canReceiveFunds": { "type": "boolean" },
+        "canExport": { "type": "boolean" },
+        "canVerify": { "type": "boolean" },
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "memberId", "username", "displayName", "role", "active", "canAddExpense", "canReceiveFunds", "canExport", "canVerify", "credentialKey", "linkedUid", "createdAt", "updatedAt"]
+    },
+    "MemberPrivateContact": {
+      "title": "MemberPrivateContact",
+      "description": "Admin-only private contact details for a team member (PII isolated).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "phone", "notes", "updatedAt"]
+    },
+    "Credential": {
+      "title": "Credential",
+      "description": "Hashed lookup record keyed by PBKDF2 hash of username+password. Cannot be listed by non-admins.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["staff", "viewer"] },
+        "active": { "type": "boolean" },
+        "canAddExpense": { "type": "boolean" },
+        "canReceiveFunds": { "type": "boolean" },
+        "canExport": { "type": "boolean" },
+        "canVerify": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "credentialKey", "memberId", "username", "displayName", "role", "active", "canAddExpense", "canReceiveFunds", "canExport", "canVerify", "createdAt", "updatedAt"]
+    },
+    "MemberLink": {
+      "title": "MemberLink",
+      "description": "Links a signed-in Google Auth UID to a verified active team member credential.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "credentialKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "linkedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "uid", "memberId", "username", "credentialKey", "linkedAt"]
+    },
+    "ResetRequest": {
+      "title": "ResetRequest",
+      "description": "Member request sent to admin when they forget their password.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "contactNote": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "uid", "username", "contactNote", "status", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Cash book and expenditure ledger row matching exact accounting columns.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "entryType": { "type": "string", "enum": ["received", "expense", "both"] },
+        "amountReceived": { "type": "number" },
+        "modeOfPaymentReceived": { "type": "string", "maxLength": 40 },
+        "amountReceivedByWhom": { "type": "string", "maxLength": 80 },
+        "headOfExpenditure": { "type": "string", "maxLength": 60 },
+        "paidByWhom": { "type": "string", "maxLength": 80 },
+        "detailsOfExpenditure": { "type": "string", "maxLength": 500 },
+        "expenditureAmount": { "type": "number" },
+        "modeOfExpenditure": { "type": "string", "maxLength": 40 },
+        "typeOfBill": { "type": "string", "maxLength": 40 },
+        "billNo": { "type": "string", "maxLength": 60 },
+        "basicCost": { "type": "number" },
+        "gst": { "type": "number" },
+        "receiptId": { "type": "string", "maxLength": 64 },
+        "receiptName": { "type": "string", "maxLength": 120 },
+        "receiptMime": { "type": "string", "maxLength": 60 },
+        "verified": { "type": "boolean" },
+        "verifiedBy": { "type": "string", "maxLength": 80 },
+        "ownerMemberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workspaceId",
+        "date",
+        "entryType",
+        "amountReceived",
+        "modeOfPaymentReceived",
+        "amountReceivedByWhom",
+        "headOfExpenditure",
+        "paidByWhom",
+        "detailsOfExpenditure",
+        "expenditureAmount",
+        "modeOfExpenditure",
+        "typeOfBill",
+        "billNo",
+        "basicCost",
+        "gst",
+        "receiptId",
+        "receiptName",
+        "receiptMime",
+        "verified",
+        "verifiedBy",
+        "ownerMemberId",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReceiptFile": {
+      "title": "ReceiptFile",
+      "description": "Compressed invoice or receipt image/PDF linked to a ledger entry, fetched on demand.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "enum": ["main"] },
+        "entryId": { "type": "string", "maxLength": 64 },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf"] },
+        "sizeBytes": { "type": "number" },
+        "dataUrl": { "type": "string", "maxLength": 950000 },
+        "ownerMemberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "entryId", "fileName", "mimeType", "sizeBytes", "dataUrl", "ownerMemberId", "uploadedByUid", "uploadedByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Marker documents for workspace administrators."
+    },
+    "/adminAuth/{docId}": {
+      "schema": { "$ref": "#/entities/AdminAuthConfig" },
+      "description": "PBKDF2 password hash for the single administrator (docId: config)."
+    },
+    "/adminCredentials/{credentialKey}": {
+      "schema": { "$ref": "#/entities/AdminCredential" },
+      "description": "PBKDF2 admin password lookup documents (non-listable)."
+    },
+    "/adminLinks/{uid}": {
+      "schema": { "$ref": "#/entities/AdminLink" },
+      "description": "Verified link between signed-in UID and active admin credential."
+    },
+    "/workspace/{configId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Global workspace configuration (docId: main)."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Team member directory and permissions (no PII)."
+    },
+    "/members/{memberId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateContact" },
+      "description": "Isolated private contact info (email, phone, notes) readable only by admin."
+    },
+    "/credentials/{credentialKey}": {
+      "schema": { "$ref": "#/entities/Credential" },
+      "description": "Derived credential lookup docs keyed by PBKDF2 hash."
+    },
+    "/memberLinks/{uid}": {
+      "schema": { "$ref": "#/entities/MemberLink" },
+      "description": "Verified link between a Google Auth UID and an active member credential."
+    },
+    "/resetRequests/{uid}": {
+      "schema": { "$ref": "#/entities/ResetRequest" },
+      "description": "Password reset requests submitted by team members to the admin."
+    },
+    "/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Cash book and expenditure ledger entries."
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptFile" },
+      "description": "Compressed invoice and receipt files stored separately from ledger rows."
+    }
+  }
+}

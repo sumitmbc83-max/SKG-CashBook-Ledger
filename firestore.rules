@@ -1,0 +1,561 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isHex64(s) {
+      return s is string && s.size() == 64 && s.matches('^[a-f0-9]{64}$');
+    }
+
+    function adminLinkPath(uid) {
+      return /databases/$(database)/documents/adminLinks/$(uid);
+    }
+
+    function adminCredentialPath(key) {
+      return /databases/$(database)/documents/adminCredentials/$(key);
+    }
+
+    function hasActiveAdminLink() {
+      return isSignedIn()
+        && exists(adminLinkPath(request.auth.uid))
+        && exists(adminCredentialPath(get(adminLinkPath(request.auth.uid)).data.credentialKey))
+        && get(adminCredentialPath(get(adminLinkPath(request.auth.uid)).data.credentialKey)).data.active == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'sumit.mbc83@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        hasActiveAdminLink()
+      );
+    }
+
+    function memberLinkPath(uid) {
+      return /databases/$(database)/documents/memberLinks/$(uid);
+    }
+
+    function credentialPath(key) {
+      return /databases/$(database)/documents/credentials/$(key);
+    }
+
+    function hasActiveMemberLink() {
+      return isSignedIn()
+        && exists(memberLinkPath(request.auth.uid))
+        && exists(credentialPath(get(memberLinkPath(request.auth.uid)).data.credentialKey))
+        && get(credentialPath(get(memberLinkPath(request.auth.uid)).data.credentialKey)).data.active == true;
+    }
+
+    function currentMemberId() {
+      return get(memberLinkPath(request.auth.uid)).data.memberId;
+    }
+
+    function getMemberCredential() {
+      return get(credentialPath(get(memberLinkPath(request.auth.uid)).data.credentialKey)).data;
+    }
+
+    function isWorkspaceUser() {
+      return isAdmin() || hasActiveMemberLink();
+    }
+
+    function canMemberAddEntry(entryType) {
+      let cred = getMemberCredential();
+      return (entryType == 'expense' && cred.canAddExpense == true)
+        || (entryType == 'received' && cred.canReceiveFunds == true)
+        || (entryType == 'both' && cred.canAddExpense == true && cred.canReceiveFunds == true);
+    }
+
+    function canMemberVerify() {
+      return getMemberCredential().canVerify == true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceConfig(data) {
+      return data.keys().hasAll([
+          'name', 'currency', 'openingBalance', 'monthlyBudget',
+          'categoryBudgets', 'expenseHeads', 'adminEmail', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'currency', 'openingBalance', 'monthlyBudget',
+          'categoryBudgets', 'expenseHeads', 'adminEmail', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.currency == 'INR'
+        && data.openingBalance is number && data.openingBalance >= -1000000000 && data.openingBalance <= 1000000000
+        && data.monthlyBudget is number && data.monthlyBudget >= 0 && data.monthlyBudget <= 1000000000
+        && data.categoryBudgets is map && data.categoryBudgets.size() <= 40
+        && data.expenseHeads is list && data.expenseHeads.size() <= 40
+        && (data.expenseHeads.size() == 0 || (data.expenseHeads[0] is string && data.expenseHeads[0].size() <= 60))
+        && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'memberId', 'username', 'displayName', 'role', 'active',
+          'canAddExpense', 'canReceiveFunds', 'canExport', 'canVerify',
+          'credentialKey', 'linkedUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'memberId', 'username', 'displayName', 'role', 'active',
+          'canAddExpense', 'canReceiveFunds', 'canExport', 'canVerify',
+          'credentialKey', 'linkedUid', 'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId == 'main'
+        && isValidUsername(data.memberId)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['staff', 'viewer']
+        && data.active is bool
+        && data.canAddExpense is bool
+        && data.canReceiveFunds is bool
+        && data.canExport is bool
+        && data.canVerify is bool
+        && isHex64(data.credentialKey)
+        && data.linkedUid is string && data.linkedUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivate(data) {
+      return data.keys().hasAll(['email', 'phone', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phone', 'notes', 'updatedAt'])
+        && data.email is string && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && data.notes is string && data.notes.size() <= 300
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCredential(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'credentialKey', 'memberId', 'username', 'displayName', 'role',
+          'active', 'canAddExpense', 'canReceiveFunds', 'canExport', 'canVerify',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'credentialKey', 'memberId', 'username', 'displayName', 'role',
+          'active', 'canAddExpense', 'canReceiveFunds', 'canExport', 'canVerify',
+          'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId == 'main'
+        && isHex64(data.credentialKey)
+        && isValidUsername(data.memberId)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['staff', 'viewer']
+        && data.active is bool
+        && data.canAddExpense is bool
+        && data.canReceiveFunds is bool
+        && data.canExport is bool
+        && data.canVerify is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberLink(data) {
+      return data.keys().hasAll(['workspaceId', 'uid', 'memberId', 'username', 'credentialKey', 'linkedAt'])
+        && data.keys().hasOnly(['workspaceId', 'uid', 'memberId', 'username', 'credentialKey', 'linkedAt'])
+        && data.workspaceId == 'main'
+        && isValidId(data.uid)
+        && isValidUsername(data.memberId)
+        && isValidUsername(data.username)
+        && isHex64(data.credentialKey)
+        && data.linkedAt is timestamp;
+    }
+
+    function isValidResetRequest(data) {
+      return data.keys().hasAll(['workspaceId', 'uid', 'username', 'contactNote', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'uid', 'username', 'contactNote', 'status', 'createdAt', 'updatedAt'])
+        && data.workspaceId == 'main'
+        && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && data.contactNote is string && data.contactNote.size() <= 120
+        && data.status in ['pending', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEntry(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'date', 'entryType', 'amountReceived', 'modeOfPaymentReceived',
+          'amountReceivedByWhom', 'headOfExpenditure', 'paidByWhom', 'detailsOfExpenditure',
+          'expenditureAmount', 'modeOfExpenditure', 'typeOfBill', 'billNo', 'basicCost', 'gst',
+          'receiptId', 'receiptName', 'receiptMime', 'verified', 'verifiedBy',
+          'ownerMemberId', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'date', 'entryType', 'amountReceived', 'modeOfPaymentReceived',
+          'amountReceivedByWhom', 'headOfExpenditure', 'paidByWhom', 'detailsOfExpenditure',
+          'expenditureAmount', 'modeOfExpenditure', 'typeOfBill', 'billNo', 'basicCost', 'gst',
+          'receiptId', 'receiptName', 'receiptMime', 'verified', 'verifiedBy',
+          'ownerMemberId', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId == 'main'
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.entryType in ['received', 'expense', 'both']
+        && data.amountReceived is number && data.amountReceived >= 0 && data.amountReceived <= 1000000000
+        && data.modeOfPaymentReceived is string && data.modeOfPaymentReceived.size() <= 40
+        && data.amountReceivedByWhom is string && data.amountReceivedByWhom.size() <= 80
+        && data.headOfExpenditure is string && data.headOfExpenditure.size() <= 60
+        && data.paidByWhom is string && data.paidByWhom.size() <= 80
+        && data.detailsOfExpenditure is string && data.detailsOfExpenditure.size() <= 500
+        && data.expenditureAmount is number && data.expenditureAmount >= 0 && data.expenditureAmount <= 1000000000
+        && data.modeOfExpenditure is string && data.modeOfExpenditure.size() <= 40
+        && data.typeOfBill is string && data.typeOfBill.size() <= 40
+        && data.billNo is string && data.billNo.size() <= 60
+        && data.basicCost is number && data.basicCost >= 0 && data.basicCost <= 1000000000
+        && data.gst is number && data.gst >= 0 && data.gst <= 1000000000
+        && data.receiptId is string && data.receiptId.size() <= 64
+        && data.receiptName is string && data.receiptName.size() <= 120
+        && data.receiptMime is string && data.receiptMime.size() <= 60
+        && data.verified is bool
+        && data.verifiedBy is string && data.verifiedBy.size() <= 80
+        && isValidUsername(data.ownerMemberId)
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'entryId', 'fileName', 'mimeType', 'sizeBytes',
+          'dataUrl', 'ownerMemberId', 'uploadedByUid', 'uploadedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'entryId', 'fileName', 'mimeType', 'sizeBytes',
+          'dataUrl', 'ownerMemberId', 'uploadedByUid', 'uploadedByName', 'createdAt'
+        ])
+        && data.workspaceId == 'main'
+        && isValidId(data.entryId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 750000
+        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 950000
+        && isValidUsername(data.ownerMemberId)
+        && isValidId(data.uploadedByUid)
+        && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid)
+        && isValidAdminMarker(incoming())
+        && incoming().uid == uid
+        && isAdmin();
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /adminAuth/{docId} {
+      allow get: if docId == 'config' && isAdmin();
+      allow list: if false;
+      allow create, update: if docId == 'config'
+        && isAdmin()
+        && incoming().keys().hasAll(['credentialKey', 'updatedAt'])
+        && incoming().keys().hasOnly(['credentialKey', 'updatedAt'])
+        && isHex64(incoming().credentialKey)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Derived admin credential lookup: non-admins can ONLY fetch an exact known hash, never list
+    match /adminCredentials/{credentialKey} {
+      allow get: if isHex64(credentialKey) && isSignedIn();
+      allow list: if false;
+      allow create: if isHex64(credentialKey)
+        && isSignedIn()
+        && (isAdmin() || !exists(/databases/$(database)/documents/workspace/bootstrap))
+        && incoming().keys().hasAll(['credentialKey', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['credentialKey', 'active', 'createdAt', 'updatedAt'])
+        && incoming().credentialKey == credentialKey
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isHex64(credentialKey)
+        && isAdmin()
+        && incoming().keys().hasAll(['credentialKey', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['credentialKey', 'active', 'createdAt', 'updatedAt'])
+        && incoming().credentialKey == existing().credentialKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().active is bool
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
+      allow delete: if isHex64(credentialKey) && isAdmin();
+    }
+
+    // Verified admin device session link
+    match /adminLinks/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (isAdmin() || request.auth.uid == uid);
+      allow list: if false;
+      allow create, update: if isValidId(uid)
+        && isSignedIn()
+        && request.auth.uid == uid
+        && incoming().keys().hasAll(['uid', 'credentialKey', 'linkedAt'])
+        && incoming().keys().hasOnly(['uid', 'credentialKey', 'linkedAt'])
+        && incoming().uid == uid
+        && isHex64(incoming().credentialKey)
+        && incoming().linkedAt == request.time
+        && (
+          isAdmin() || (
+            existsAfter(adminCredentialPath(incoming().credentialKey))
+            && getAfter(adminCredentialPath(incoming().credentialKey)).data.active == true
+          )
+        );
+      allow delete: if isValidId(uid) && isSignedIn() && (isAdmin() || request.auth.uid == uid);
+    }
+
+    match /workspace/{configId} {
+      allow get: if (configId == 'main' && isWorkspaceUser()) || (configId == 'bootstrap' && isSignedIn());
+      allow list: if false;
+      allow create: if (
+        configId == 'bootstrap'
+        && isSignedIn()
+        && !exists(/databases/$(database)/documents/workspace/bootstrap)
+        && incoming().keys().hasAll(['claimed', 'claimedAt'])
+        && incoming().keys().hasOnly(['claimed', 'claimedAt'])
+        && incoming().claimed == true
+        && incoming().claimedAt == request.time
+      ) || (
+        configId == 'main'
+        && isSignedIn()
+        && (isAdmin() || !exists(/databases/$(database)/documents/workspace/bootstrap))
+        && isValidWorkspaceConfig(incoming())
+        && incoming().updatedAt == request.time
+      );
+      allow update: if configId == 'main'
+        && isValidWorkspaceConfig(incoming())
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'openingBalance', 'monthlyBudget', 'categoryBudgets',
+          'expenseHeads', 'adminEmail', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidUsername(memberId) && isAdmin();
+      allow list: if isAdmin() && resource.data.workspaceId == 'main';
+      allow create: if isValidUsername(memberId)
+        && isAdmin()
+        && isValidMember(incoming())
+        && incoming().memberId == memberId
+        && incoming().username == memberId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidUsername(memberId)
+        && isValidMember(incoming())
+        && isAdmin()
+        && incoming().memberId == existing().memberId
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'active', 'canAddExpense', 'canReceiveFunds',
+          'canExport', 'canVerify', 'credentialKey', 'linkedUid', 'updatedAt'
+        ]);
+      allow delete: if isValidUsername(memberId) && isAdmin();
+
+      // PII Isolation: private contact details accessible ONLY by Admin
+      match /private/{docId} {
+        allow get: if isValidUsername(memberId) && docId == 'contact' && isAdmin();
+        allow list: if false;
+        allow create, update: if isValidUsername(memberId)
+          && docId == 'contact'
+          && isAdmin()
+          && isValidMemberPrivate(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidUsername(memberId) && docId == 'contact' && isAdmin();
+      }
+    }
+
+    // Derived credentials lookup: non-admins can ONLY fetch an exact known hash, never list
+    match /credentials/{credentialKey} {
+      allow get: if isHex64(credentialKey) && isSignedIn();
+      allow list: if isAdmin() && resource.data.workspaceId == 'main';
+      allow create: if isHex64(credentialKey)
+        && isAdmin()
+        && isValidCredential(incoming())
+        && incoming().credentialKey == credentialKey
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isHex64(credentialKey)
+        && isValidCredential(incoming())
+        && isAdmin()
+        && incoming().credentialKey == existing().credentialKey
+        && incoming().memberId == existing().memberId
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'active', 'canAddExpense', 'canReceiveFunds',
+          'canExport', 'canVerify', 'updatedAt'
+        ]);
+      allow delete: if isHex64(credentialKey) && isAdmin();
+    }
+
+    // Authenticated device link to an active credential
+    match /memberLinks/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin() && resource.data.workspaceId == 'main';
+      allow create, update: if isValidId(uid)
+        && isSignedIn()
+        && isValidMemberLink(incoming())
+        && incoming().uid == uid
+        && incoming().linkedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == uid
+            && exists(credentialPath(incoming().credentialKey))
+            && get(credentialPath(incoming().credentialKey)).data.active == true
+            && get(credentialPath(incoming().credentialKey)).data.memberId == incoming().memberId
+            && get(credentialPath(incoming().credentialKey)).data.username == incoming().username
+          )
+        );
+      allow delete: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+    }
+
+    // Forgot-password requests sent by team members to the admin
+    match /resetRequests/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin() && resource.data.workspaceId == 'main';
+      allow create: if isValidId(uid)
+        && isSignedIn()
+        && isValidResetRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isValidResetRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isSignedIn() && request.auth.uid == uid && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'contactNote', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Core Cash Book & Expenditure Ledger: Admin sees ALL accounts; Members see ONLY their own account
+    match /entries/{entryId} {
+      allow get: if isValidId(entryId) && (
+        isAdmin() || (hasActiveMemberLink() && resource.data.ownerMemberId == currentMemberId())
+      );
+      allow list: if resource.data.workspaceId == 'main' && (
+        isAdmin() || (hasActiveMemberLink() && resource.data.ownerMemberId == currentMemberId())
+      );
+      allow create: if isValidId(entryId)
+        && isSignedIn()
+        && isValidEntry(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            hasActiveMemberLink()
+            && incoming().ownerMemberId == currentMemberId()
+            && incoming().verified == false
+            && incoming().verifiedBy == ''
+            && canMemberAddEntry(incoming().entryType)
+          )
+        );
+      allow update: if isValidId(entryId)
+        && isValidEntry(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            hasActiveMemberLink()
+            && existing().ownerMemberId == currentMemberId()
+            && incoming().ownerMemberId == existing().ownerMemberId
+            && existing().verified == false
+            && incoming().verified == false
+            && incoming().verifiedBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'entryType', 'amountReceived', 'modeOfPaymentReceived',
+              'amountReceivedByWhom', 'headOfExpenditure', 'paidByWhom', 'detailsOfExpenditure',
+              'expenditureAmount', 'modeOfExpenditure', 'typeOfBill', 'billNo', 'basicCost', 'gst',
+              'receiptId', 'receiptName', 'receiptMime', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // Receipts & Invoices: Admin sees ALL receipts; Members see ONLY their own receipts
+    match /receipts/{receiptId} {
+      allow get: if isValidId(receiptId) && (
+        isAdmin() || (hasActiveMemberLink() && resource.data.ownerMemberId == currentMemberId())
+      );
+      allow list: if false;
+      allow create: if isValidId(receiptId)
+        && isSignedIn()
+        && isValidReceipt(incoming())
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            hasActiveMemberLink()
+            && incoming().ownerMemberId == currentMemberId()
+            && (getMemberCredential().canAddExpense == true || getMemberCredential().canReceiveFunds == true)
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(receiptId) && (
+        isAdmin() || (hasActiveMemberLink() && resource.data.ownerMemberId == currentMemberId())
+      );
+    }
+  }
+}
